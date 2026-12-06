@@ -1,0 +1,87 @@
+name: Publish note to Quartz site
+
+# 零凭据发布通道：在 Actions 页面点 "Run workflow" 即可把一篇笔记写入仓库并上线。
+# 用法：
+#   path        笔记路径（相对仓库根，如 "随笔/读书笔记.md"）
+#   content_b64 文件内容的 base64（UTF-8，无换行；留空表示删除该文件）
+#   message     提交信息
+
+on:
+  workflow_dispatch:
+    inputs:
+      path:
+        description: "笔记路径（相对仓库根目录）"
+        required: true
+        type: string
+      content_b64:
+        description: "文件内容的 base64（留空 = 删除该文件）"
+        required: false
+        default: ""
+        type: string
+      message:
+        description: "提交信息"
+        required: false
+        default: "Publish note via workflow"
+        type: string
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the full history, for created and modified dates
+
+      - name: Write note file
+        env:
+          NOTE_PATH: ${{ inputs.path }}
+          CONTENT_B64: ${{ inputs.content_b64 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$CONTENT_B64" ]; then
+            rm -f "$NOTE_PATH"
+            echo "deleted: $NOTE_PATH"
+          else
+            mkdir -p "$(dirname "$NOTE_PATH")"
+            printf '%s' "$CONTENT_B64" | base64 -d > "$NOTE_PATH"
+            echo "wrote: $NOTE_PATH ($(wc -c < "$NOTE_PATH") bytes)"
+          fi
+
+      - name: Commit and push
+        env:
+          COMMIT_MSG: ${{ inputs.message }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "no changes to commit"
+          else
+            git commit -m "$COMMIT_MSG"
+            git push origin HEAD:main
+          fi
+
+      - name: Build Quartz
+        uses: quartz-community/action@v1
+        with:
+          # 仓库根目录即 Obsidian vault 根目录，笔记直接放在根下
+          directory: .
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
